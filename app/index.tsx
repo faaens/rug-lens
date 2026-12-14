@@ -114,7 +114,9 @@ export default function Home() {
     } catch (e) {
       const msg = formatError(e)
       setReceipt({
-        error: /not.?found|no.*wallet|ActivityNotFound|install/i.test(msg)
+        error: /UnknownHost|resolve host|Network request failed|fetch failed/i.test(msg)
+          ? 'Could not reach the Solana network. Check your connection and try again.'
+          : /not.?found|no.*wallet|ActivityNotFound|install/i.test(msg)
           ? 'No Solana wallet app found. Install Seeker Wallet, Phantom or Solflare, then try again.'
           : /declin|reject|cancel/i.test(msg)
             ? 'You declined in your wallet. Nothing was signed.'

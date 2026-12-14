@@ -22,6 +22,7 @@ describe('judge', () => {
   it('does not let a listing excuse a freeze authority or concentrated holders', () => {
     expect(judge({ mint: MINT, symbol: 'MEME', priceUsd: 1, listed: true, rules: { ...clean, freezeAuthority: 'Y' }, pool: deep }, NOW).level).toBe('warn')
     expect(judge({ mint: MINT, symbol: 'MEME', priceUsd: 1, listed: true, top10Pct: 99, rules: clean, pool: deep }, NOW).level).toBe('warn')
+    expect(judge({ mint: MINT, symbol: 'JUP', priceUsd: 1, listed: true, top10Pct: 65, rules: clean, pool: deep }, NOW).level).toBe('ok')
   })
   it('never says no red flags on a handful of trades or no holder data', () => {
     const few = tradeForensics([{ wallet: 'a', kind: 'buy', usd: 5 }])

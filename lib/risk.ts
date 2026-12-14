@@ -150,7 +150,8 @@ export function judge(t: TokenFacts, now = Date.now()): Verdict {
     if (tr.top3BuyShare >= TOP3_BUY_SHARE) add('warn', `Three wallets did ${Math.round(tr.top3BuyShare)}% of the recent buying.`)
   }
   if (!t.listed && t.top10Pct == null && t.gtScore == null) add('warn', 'CoinGecko has no holder data for it yet, so the holder check is missing.')
-  if (t.top10Pct != null && t.top10Pct > TOP10) add('warn', `Ten wallets own ${Math.round(t.top10Pct)}% of the supply.`)
+  // Big listed tokens often have treasury and exchange wallets in their top ten, so only an extreme share counts there.
+  if (t.top10Pct != null && t.top10Pct > (t.listed ? 90 : TOP10)) add('warn', `Ten wallets own ${Math.round(t.top10Pct)}% of the supply.`)
 
   for (const m of t.missing ?? []) add('warn', m)
 
