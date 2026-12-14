@@ -65,4 +65,4 @@ The GitHub Actions workflow `.github/workflows/apk.yml` runs the tests and build
 - The free CoinGecko API is rate-limited; when it is busy the app waits and retries.
 - Trade checks use the last 300 trades only and need at least 20 of them.
 
-Built during the Long Tail hackathon (December 2026). MIT licence.
+Built during the Long Tail hackathon (December 2026). Apache-2.0 licence (from the Solana Mobile template).
