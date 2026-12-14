@@ -21,8 +21,9 @@ export async function mintRules(mint: string): Promise<MintRules | null> {
         const s = e.state || {}
         if (e.extension === 'transferFeeConfig') {
           // the newer fee is the one in force (or about to be); a zero cap means no fee is ever taken
-          const f = s.newerTransferFee || {}
-          if (Number(f.transferFeeBasisPoints) > 0 && Number(f.maximumFee) > 0) exts.push(e.extension)
+          // flag a fee if either schedule (in force now, or older one still in force until its epoch) takes one
+          const takes = (f: any) => Number(f?.transferFeeBasisPoints) > 0 && Number(f?.maximumFee) > 0
+          if (takes(s.newerTransferFee) || takes(s.olderTransferFee)) exts.push(e.extension)
         } else if (e.extension === 'pausableConfig') {
           exts.push(e.extension)
           if (s.paused) paused = true

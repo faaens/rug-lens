@@ -6,6 +6,7 @@ import {
   Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -18,44 +19,46 @@ import * as Haptics from 'expo-haptics'
 import { getAddMemoInstruction } from '@solana-program/memo'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { useNetwork } from '@/features/network/use-network'
-import { checkToken, CheckResult, receiptMemo } from '@/lib/check'
-import { extractMint, usd } from '@/lib/risk'
+import { checkToken, CheckResult, receiptMemo, resolveMint } from '@/lib/check'
+import { extractTarget, usd } from '@/lib/risk'
 import { ellipsify } from '@/utils/ellipsify'
 import { formatError } from '@/utils/format-error'
 
 const EXAMPLES = [
   { label: 'JUP', mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
-  { label: 'A fresh pump.fun launch', mint: 'dhPA9FijgshuK7aG7VrgwY2qCxmxkxSvy2FUe2Wpump' },
+  { label: 'A pump.fun launch', mint: 'dhPA9FijgshuK7aG7VrgwY2qCxmxkxSvy2FUe2Wpump' },
 ]
 
 export default function Home() {
   const { account, client, connect, disconnect, sendTransactions, signMessages } = useSeekerWallet()
-  const { selectedNetwork, getExplorerUrl } = useNetwork()
+  const { selectedNetwork, setSelectedNetwork, networks, getExplorerUrl } = useNetwork()
   const [permission, requestPermission] = useCameraPermissions()
   const [scanning, setScanning] = useState(false)
   const [input, setInput] = useState('')
   const [step, setStep] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<CheckResult | null>(null)
-  const [receipt, setReceipt] = useState<{ sig?: string; signed?: string; error?: string; busy?: boolean } | null>(null)
+  const [receipt, setReceipt] = useState<{ sig?: string; confirmed?: boolean; signed?: string; text?: string; signer?: string; error?: string; busy?: boolean } | null>(null)
   const busy = useRef(false)
 
   const run = useCallback(async (raw: string) => {
     if (busy.current) return // the camera reports the same code many times a second
     busy.current = true
-    const mint = extractMint(raw)
+    const target = extractTarget(raw)
     setScanning(false)
     setResult(null)
     setReceipt(null)
     setError(null)
-    if (!mint) {
+    if (!target) {
       setError('That code has no Solana token address in it.')
       busy.current = false
       return
     }
-    setInput(mint)
+    setInput(target.address)
     try {
       setStep('Starting')
+      const mint = await resolveMint(target.address, target.kind)
+      setInput(mint)
       const r = await checkToken(mint, setStep)
       setResult(r)
       Haptics.notificationAsync(
@@ -89,17 +92,34 @@ export default function Home() {
     setReceipt({ busy: true })
     try {
       const who = account ?? (await connect())
+      const text = receiptMemo(result)
       const { value: lamports } = await client.rpc.getBalance(who.address).send()
       if (lamports < 10_000n) {
         // No SOL for the fee: sign the same receipt offchain instead, which is free and still proves the check.
-        const signed = await signMessages(new TextEncoder().encode(receiptMemo(result)))
-        setReceipt({ signed: getBase58Decoder().decode(signed.slice(-64)) })
+        const signed = await signMessages(new TextEncoder().encode(text), who.address)
+        setReceipt({ signed: getBase58Decoder().decode(signed.slice(-64)), text, signer: who.address })
         return
       }
-      const sig = await sendTransactions([getAddMemoInstruction({ memo: receiptMemo(result) })])
-      setReceipt({ sig })
+      const sig = await sendTransactions([getAddMemoInstruction({ memo: text })], who.address)
+      setReceipt({ sig, text, signer: who.address, confirmed: false })
+      // Wait for the network to confirm it before calling it logged.
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 1500))
+        const { value } = await client.rpc.getSignatureStatuses([sig as any]).send()
+        const st = value[0]
+        if (st?.err) return setReceipt({ error: 'The network rejected the transaction.', text })
+        if (st?.confirmationStatus === 'confirmed' || st?.confirmationStatus === 'finalized')
+          return setReceipt({ sig, text, signer: who.address, confirmed: true })
+      }
     } catch (e) {
-      setReceipt({ error: formatError(e) })
+      const msg = formatError(e)
+      setReceipt({
+        error: /not.?found|no.*wallet|ActivityNotFound|install/i.test(msg)
+          ? 'No Solana wallet app found. Install Seeker Wallet, Phantom or Solflare, then try again.'
+          : /declin|reject|cancel/i.test(msg)
+            ? 'You declined in your wallet. Nothing was signed.'
+            : msg,
+      })
     }
   }
 
@@ -131,7 +151,12 @@ export default function Home() {
             <Text style={s.brand}>Rug Lens</Text>
           </View>
           {account ? (
-            <Pressable style={s.wallet} onPress={() => void disconnect()} testID="wallet-chip">
+            <Pressable
+              style={s.wallet}
+              onPress={() => disconnect().catch((e) => setError(formatError(e)))}
+              accessibilityLabel="Disconnect wallet"
+              testID="wallet-chip"
+            >
               <Text style={s.chip}>
                 {ellipsify(account.address, 4)} · {selectedNetwork.label}
               </Text>
@@ -146,6 +171,21 @@ export default function Home() {
             </Pressable>
           )}
         </View>
+        <Pressable
+          style={[s.target, { alignItems: 'flex-start' }]}
+          testID="network"
+          onPress={() => {
+            const next = networks.find((n) => n.id !== selectedNetwork.id)
+            if (!next) return
+            setReceipt(null)
+            if (account) void disconnect().catch(() => undefined)
+            setSelectedNetwork(next)
+          }}
+        >
+          <Text style={s.network}>
+            Receipts on {selectedNetwork.label} · switch to {networks.find((n) => n.id !== selectedNetwork.id)?.label}
+          </Text>
+        </Pressable>
         {!result && !step ? (
           <View style={s.intro}>
             <Text style={s.title}>Scan a token before you buy it.</Text>
@@ -280,13 +320,28 @@ export default function Home() {
                   onPress={() => Linking.openURL(getExplorerUrl('tx/' + receipt.sig))}
                   testID="receipt"
                 >
-                  <Text style={s.link}>Logged: {ellipsify(receipt.sig, 8)} ↗</Text>
+                  <Text style={s.link}>
+                    {receipt.confirmed ? 'Logged onchain' : 'Sent, waiting for confirmation'}: {ellipsify(receipt.sig, 8)} ↗
+                  </Text>
                 </Pressable>
               ) : null}
               {receipt?.signed ? (
                 <Text style={s.link} testID="signed">
                   Signed by your wallet (no SOL for a fee on {selectedNetwork.label}, so it stays offchain): {ellipsify(receipt.signed, 8)}
                 </Text>
+              ) : null}
+              {receipt?.text && (receipt.sig || receipt.signed) ? (
+                <Pressable
+                  style={s.target}
+                  testID="share-receipt"
+                  onPress={() =>
+                    void Share.share({
+                      message: `${receipt.text}\nsigner=${receipt.signer}\n${receipt.sig ? 'tx=' + receipt.sig + ' (' + selectedNetwork.label + ')' : 'signature=' + receipt.signed}`,
+                    })
+                  }
+                >
+                  <Text style={s.link}>Share the full receipt</Text>
+                </Pressable>
               ) : null}
               {receipt?.error ? <Text style={s.error}>{receipt.error}</Text> : null}
             </View>
@@ -355,6 +410,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
   },
   chip: { fontWeight: '700', color: ink },
+  network: { fontSize: 13, color: '#54585A', textDecorationLine: 'underline', paddingVertical: 4 },
   lens: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   corner: { position: 'absolute', width: 9, height: 9, borderColor: ink },
   tl: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 4 },

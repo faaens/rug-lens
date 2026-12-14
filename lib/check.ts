@@ -1,11 +1,22 @@
 import { judge, TokenFacts, Verdict } from './risk'
-import { tokenFacts } from './gecko'
+import { get, tokenFacts } from './gecko'
 import { mintRules } from './mint'
 
 export interface CheckResult {
   facts: TokenFacts
   verdict: Verdict
   checkedAt: string
+}
+
+// A pool address (from a DEX Screener or GeckoTerminal pool link) is turned into its token's mint.
+export async function resolveMint(address: string, kind: 'mint' | 'pool' | 'unknown'): Promise<string> {
+  if (kind === 'mint') return address
+  if (kind === 'unknown' && (await mintRules(address))) return address
+  const d = await get(`/pools/${address}`).catch(() => null)
+  const base: string | undefined = d?.data?.relationships?.base_token?.data?.id
+  if (base?.startsWith('solana_')) return base.slice('solana_'.length)
+  if (kind === 'pool') throw new Error('CoinGecko does not know this pool.')
+  return address // not a pool either: check it as a token, and the result will say what is missing
 }
 
 export async function checkToken(mint: string, onStep?: (s: string) => void): Promise<CheckResult> {

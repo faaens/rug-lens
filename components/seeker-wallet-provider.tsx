@@ -33,9 +33,9 @@ export interface SeekerWalletContextValue {
   connect: () => Promise<SeekerWalletAccount>
   disconnect: () => Promise<void>
   identity: DappIdentity
-  sendTransactions: (instructions: Instruction[]) => Promise<string>
+  sendTransactions: (instructions: Instruction[], address?: Address) => Promise<string>
   signIn: (payload?: SeekerSignInPayload) => Promise<SeekerSignInResult>
-  signMessages: (message: Uint8Array) => Promise<Uint8Array>
+  signMessages: (message: Uint8Array, address?: Address) => Promise<Uint8Array>
 }
 
 const SeekerWalletContext = createContext<SeekerWalletContextValue>({} as SeekerWalletContextValue)
@@ -94,8 +94,9 @@ export function SeekerWalletProvider({
         await setAuthorization(null)
       },
       identity,
-      async sendTransactions(instructions) {
-        const { address } = connected()
+      async sendTransactions(instructions, explicit) {
+        // `explicit` lets a caller that has just connected sign before this render sees the new account
+        const address = explicit ?? connected().address
         const { value: latestBlockhash } = await client.rpc.getLatestBlockhash().send()
         const transaction = pipe(
           createTransactionMessage({ version: 0 }),
@@ -114,8 +115,8 @@ export function SeekerWalletProvider({
         await setAuthorization(await client.restore())
         return result
       },
-      async signMessages(message) {
-        const { address } = connected()
+      async signMessages(message, explicit) {
+        const address = explicit ?? connected().address
         const [signed] = await (await seeker()).signMessages([address], [message])
         return signed
       },

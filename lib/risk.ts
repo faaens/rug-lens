@@ -105,6 +105,9 @@ export function tradeForensics(trades: { wallet: string; kind: string; usd: numb
   }
 }
 
+// Issuers whose freeze and mint powers are expected (regulated stablecoins and wrapped assets).
+const TRUSTED_ISSUER_SYMBOLS = new Set(['USDC', 'USDT', 'PYUSD', 'EURC', 'USDG', 'USDS', 'FDUSD', 'WBTC', 'CBBTC', 'WETH'])
+
 export function judge(t: TokenFacts, now = Date.now()): Verdict {
   const reasons: Reason[] = []
   const add = (level: Level, text: string) => reasons.push({ level, text })
@@ -112,10 +115,13 @@ export function judge(t: TokenFacts, now = Date.now()): Verdict {
 
   if (!r) add('warn', 'Couldn’t read the token’s rules from Solana, so this check is incomplete.')
   else {
+    const trusted = t.listed && TRUSTED_ISSUER_SYMBOLS.has((t.symbol || '').toUpperCase())
     if (r.mintAuthority)
-      add(t.listed ? 'info' : 'bad', t.listed ? 'The issuer can create more tokens (normal for big listed tokens).' : 'The creator can still print more of it.')
+      add(trusted ? 'info' : t.listed ? 'warn' : 'bad', trusted ? 'The issuer can create more tokens (normal for a stablecoin).' : t.listed ? 'Someone can still print more of it, even though it is listed.' : 'The creator can still print more of it.')
+    else add('ok', 'Nobody can print more of it (mint authority off, read from Solana).')
     if (r.freezeAuthority)
-      add(t.listed ? 'info' : 'bad', t.listed ? 'The issuer can freeze wallets (normal for stablecoins).' : 'The creator can freeze your tokens so you can’t sell.')
+      add(trusted ? 'info' : t.listed ? 'warn' : 'bad', trusted ? 'The issuer can freeze wallets (normal for a regulated stablecoin).' : t.listed ? 'Someone can freeze holders’ tokens, even though it is listed.' : 'The creator can freeze your tokens so you can’t sell.')
+    else add('ok', 'Nobody can freeze your tokens (freeze authority off, read from Solana).')
     for (const e of r.extensions) if (RISKY_EXTENSIONS[e]) add(t.listed && e !== 'nonTransferable' ? 'warn' : 'bad', 'Hidden rule: ' + RISKY_EXTENSIONS[e] + '.')
     if (r.paused) add('bad', 'Transfers of this token are paused right now. You could not sell it.')
   }
@@ -133,16 +139,18 @@ export function judge(t: TokenFacts, now = Date.now()): Verdict {
     if (p.buys24h != null && p.buys24h >= 20 && p.sells24h === 0) add('bad', 'Plenty of buys and zero sells today. Selling may be blocked.')
     if (p.createdAt) {
       const h = (now - Date.parse(p.createdAt)) / 3.6e6
-      if (h < YOUNG_HOURS && !t.listed) add('warn', `Started trading ${h < 1 ? 'less than an hour' : Math.floor(h) + ' hours'} ago. Most new tokens die within a day.`)
+      if (h < YOUNG_HOURS && !t.listed) add('warn', `Started trading ${h < 1 ? 'less than an hour' : h < 2 ? '1 hour' : Math.floor(h) + ' hours'} ago. Most new Solana tokens stop trading within hours.`)
     }
   }
   const tr = t.trades
+  if (tr && !t.listed && tr.trades > 0 && tr.trades < 20) add('warn', `Only ${tr.trades} recent trades, too few to judge who is trading it.`)
   if (tr && !t.listed && tr.trades >= 20) {
     if (tr.roundtripShare >= WASH_SHARE)
       add(tr.trades >= 50 ? 'bad' : 'warn', `${Math.round(tr.roundtripShare)}% of recent volume came from wallets that both bought and sold it. That is how fake volume is usually made.`)
     if (tr.top3BuyShare >= TOP3_BUY_SHARE) add('warn', `Three wallets did ${Math.round(tr.top3BuyShare)}% of the recent buying.`)
   }
-  if (t.top10Pct != null && t.top10Pct > TOP10 && !t.listed) add('warn', `Ten wallets own ${Math.round(t.top10Pct)}% of the supply.`)
+  if (!t.listed && t.top10Pct == null && t.gtScore == null) add('warn', 'CoinGecko has no holder data for it yet, so the holder check is missing.')
+  if (t.top10Pct != null && t.top10Pct > TOP10) add('warn', `Ten wallets own ${Math.round(t.top10Pct)}% of the supply.`)
 
   for (const m of t.missing ?? []) add('warn', m)
 
@@ -158,14 +166,37 @@ export function judge(t: TokenFacts, now = Date.now()): Verdict {
   return { level, label, reasons }
 }
 
-// Pull a Solana mint out of whatever the camera or clipboard gives us: a bare address, a solana: pay link,
-// or a link to pump.fun, GeckoTerminal, DEX Screener, Birdeye, Jupiter or Solscan.
-export function extractMint(raw: string): string | null {
+const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}'
+// Known link shapes: [pattern, what the address is]. Referral and query parameters are ignored.
+const LINKS: [RegExp, 'mint' | 'pool'][] = [
+  [new RegExp(`pump\\.fun/(?:coin/)?(${B58})`), 'mint'],
+  [new RegExp(`geckoterminal\\.com/solana/tokens/(${B58})`), 'mint'],
+  [new RegExp(`geckoterminal\\.com/solana/pools/(${B58})`), 'pool'],
+  [new RegExp(`dexscreener\\.com/solana/(${B58})`), 'pool'],
+  [new RegExp(`birdeye\\.so/token/(${B58})`), 'mint'],
+  [new RegExp(`solscan\\.io/token/(${B58})`), 'mint'],
+  [new RegExp(`jup\\.ag/(?:swap/)?[A-Za-z0-9]+-(${B58})`), 'mint'],
+  [new RegExp(`[?&]spl-token=(${B58})`), 'mint'],
+]
+
+// Pull a Solana address out of whatever the camera or clipboard gives us: a bare address, a solana: pay link,
+// or a link to pump.fun, GeckoTerminal, DEX Screener, Birdeye, Jupiter or Solscan. Pool links are resolved later.
+export function extractTarget(raw: string): { address: string; kind: 'mint' | 'pool' | 'unknown' } | null {
   const s = (raw || '').trim()
-  const b58 = /[1-9A-HJ-NP-Za-km-z]{32,44}/g
-  const spl = s.match(/[?&]spl-token=([1-9A-HJ-NP-Za-km-z]{32,44})/)
-  if (spl) return spl[1]
-  const all = s.match(b58)
-  if (!all) return null
-  return all[all.length - 1]
+  for (const [re, kind] of LINKS) {
+    const m = s.match(re)
+    if (m) return { address: m[1], kind }
+  }
+  if (/^https?:\/\//i.test(s) || /^solana:/i.test(s)) {
+    // Unknown link or a pay link without spl-token: take the first address in the path, never a query parameter.
+    const path = s.split(/[?#]/)[0]
+    const m = path.match(new RegExp(B58, 'g'))
+    return m ? { address: m[m.length - 1], kind: 'unknown' } : null
+  }
+  const m = s.match(new RegExp(`^${B58}$`))
+  return m ? { address: m[0], kind: 'unknown' } : null
+}
+
+export function extractMint(raw: string): string | null {
+  return extractTarget(raw)?.address ?? null
 }

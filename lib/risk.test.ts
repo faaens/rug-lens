@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractMint, judge, PoolFacts, tradeForensics, usd } from '@/lib/risk'
+import { extractMint, extractTarget, judge, PoolFacts, tradeForensics, usd } from '@/lib/risk'
 import { receiptMemo } from '@/lib/check'
 
 const NOW = Date.parse('2026-12-14T12:00:00Z')
@@ -16,8 +16,17 @@ describe('judge', () => {
     expect(v.label).toBe('Don’t buy')
   })
   it('treats issuer powers on a listed stablecoin as information', () => {
-    const v = judge({ mint: MINT, priceUsd: 1, listed: true, rules: { ...clean, mintAuthority: 'X', freezeAuthority: 'Y' }, pool: deep }, NOW)
+    const v = judge({ mint: MINT, symbol: 'USDC', priceUsd: 1, listed: true, rules: { ...clean, mintAuthority: 'X', freezeAuthority: 'Y' }, pool: deep }, NOW)
     expect(v.level).toBe('ok')
+  })
+  it('does not let a listing excuse a freeze authority or concentrated holders', () => {
+    expect(judge({ mint: MINT, symbol: 'MEME', priceUsd: 1, listed: true, rules: { ...clean, freezeAuthority: 'Y' }, pool: deep }, NOW).level).toBe('warn')
+    expect(judge({ mint: MINT, symbol: 'MEME', priceUsd: 1, listed: true, top10Pct: 99, rules: clean, pool: deep }, NOW).level).toBe('warn')
+  })
+  it('never says no red flags on a handful of trades or no holder data', () => {
+    const few = tradeForensics([{ wallet: 'a', kind: 'buy', usd: 5 }])
+    expect(judge({ mint: MINT, priceUsd: 1, listed: false, gtScore: 80, top10Pct: 20, rules: clean, pool: deep, trades: few }, NOW).level).toBe('warn')
+    expect(judge({ mint: MINT, priceUsd: 1, listed: false, rules: clean, pool: deep }, NOW).level).toBe('warn')
   })
   it('flags a permanent delegate', () => {
     const v = judge({ mint: MINT, priceUsd: 1, listed: false, rules: { ...clean, extensions: ['permanentDelegate'] }, pool: deep }, NOW)
@@ -48,6 +57,9 @@ describe('extractMint', () => {
     expect(extractMint(`https://pump.fun/coin/${MINT}`)).toBe(MINT)
     expect(extractMint(`https://www.geckoterminal.com/solana/tokens/${MINT}`)).toBe(MINT)
     expect(extractMint('hello world')).toBeNull()
+    // a referral address in the query must not win over the coin in the path
+    expect(extractMint(`https://pump.fun/coin/${MINT}?ref=9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin`)).toBe(MINT)
+    expect(extractTarget(`https://dexscreener.com/solana/9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin`)).toEqual({ address: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', kind: 'pool' })
   })
 })
 

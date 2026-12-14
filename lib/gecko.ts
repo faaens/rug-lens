@@ -5,7 +5,7 @@ const API = 'https://api.geckoterminal.com/api/v2/networks/solana'
 const num = (v: unknown) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function get(path: string): Promise<any | null> {
+export async function get(path: string): Promise<any | null> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const r = await fetch(API + path, { headers: { Accept: 'application/json' } })
     if (r.status === 429) {
