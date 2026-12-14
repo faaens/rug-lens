@@ -1,5 +1,15 @@
 import React, { useCallback, useRef, useState } from 'react'
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Clipboard from '@react-native-clipboard/clipboard'
 import { CameraView, useCameraPermissions } from 'expo-camera'
@@ -18,7 +28,7 @@ const EXAMPLES = [
 ]
 
 export default function Home() {
-  const { account, connect, disconnect, sendTransactions } = useSeekerWallet()
+  const { account, client, connect, disconnect, sendTransactions } = useSeekerWallet()
   const { selectedNetwork, getExplorerUrl } = useNetwork()
   const [permission, requestPermission] = useCameraPermissions()
   const [scanning, setScanning] = useState(false)
@@ -48,7 +58,11 @@ export default function Home() {
       const r = await checkToken(mint, setStep)
       setResult(r)
       Haptics.notificationAsync(
-        r.verdict.level === 'bad' ? Haptics.NotificationFeedbackType.Error : r.verdict.level === 'warn' ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
+        r.verdict.level === 'bad'
+          ? Haptics.NotificationFeedbackType.Error
+          : r.verdict.level === 'warn'
+            ? Haptics.NotificationFeedbackType.Warning
+            : Haptics.NotificationFeedbackType.Success,
       )
     } catch (e) {
       setError(formatError(e))
@@ -73,7 +87,14 @@ export default function Home() {
     if (!result) return
     setReceipt({ busy: true })
     try {
-      if (!account) await connect()
+      const who = account ?? (await connect())
+      const { value: lamports } = await client.rpc.getBalance(who.address).send()
+      if (lamports < 10_000n) {
+        setReceipt({
+          error: `This wallet has no SOL on ${selectedNetwork.label} to pay the network fee (about 0.000005 SOL).`,
+        })
+        return
+      }
       const sig = await sendTransactions([getAddMemoInstruction({ memo: receiptMemo(result) })])
       setReceipt({ sig })
     } catch (e) {
@@ -104,22 +125,46 @@ export default function Home() {
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
         <View style={s.head}>
-          <Text style={s.brand}>Rug Lens</Text>
+          <View style={s.wordmark}>
+            <Lens />
+            <Text style={s.brand}>Rug Lens</Text>
+          </View>
           {account ? (
-            <Pressable onPress={() => void disconnect()} testID="wallet-chip">
+            <Pressable style={s.wallet} onPress={() => void disconnect()} testID="wallet-chip">
               <Text style={s.chip}>
                 {ellipsify(account.address, 4)} · {selectedNetwork.label}
               </Text>
             </Pressable>
           ) : (
-            <Pressable onPress={() => connect().catch((e) => setError(formatError(e)))} testID="connect">
+            <Pressable
+              style={s.wallet}
+              onPress={() => connect().catch((e) => setError(formatError(e)))}
+              testID="connect"
+            >
               <Text style={s.chip}>Connect wallet</Text>
             </Pressable>
           )}
         </View>
-        <Text style={s.lede}>Scan a token before you buy it. Rug Lens reads the token on Solana and its market on CoinGecko, and tells you in plain words if it can hurt you.</Text>
-
-        <Pressable style={s.scan} onPress={() => void openCamera()} testID="scan">
+        {!result && !step ? (
+          <View style={s.intro}>
+            <Text style={s.title}>Scan a token before you buy it.</Text>
+            <Text style={s.lede}>
+              Rug Lens reads the token on Solana and its market on CoinGecko, and tells you in plain words if it can
+              hurt you.
+            </Text>
+          </View>
+        ) : null}
+        <Pressable
+          style={({ pressed }) => [s.scan, result || step ? s.compact : null, pressed && s.pressed]}
+          accessibilityRole="button"
+          onPress={() => void openCamera()}
+          testID="scan"
+        >
+          <View style={result || step ? s.smallShutter : s.shutter}>
+            <View style={result || step ? undefined : s.largeLens}>
+              <Lens qr />
+            </View>
+          </View>
           <Text style={s.scanText}>Scan QR code</Text>
         </Pressable>
         <View style={s.row}>
@@ -127,7 +172,9 @@ export default function Home() {
             style={s.input}
             value={input}
             onChangeText={setInput}
-            placeholder="or paste a token address or link"
+            placeholder="Token address or link"
+            placeholderTextColor="#54585A"
+            selectionColor="#FF8145"
             autoCapitalize="none"
             autoCorrect={false}
             testID="address"
@@ -147,7 +194,7 @@ export default function Home() {
           <View style={s.examples}>
             <Text style={s.mut}>Try one:</Text>
             {EXAMPLES.map((e) => (
-              <Pressable key={e.mint} onPress={() => void run(e.mint)}>
+              <Pressable style={s.target} key={e.mint} onPress={() => void run(e.mint)}>
                 <Text style={s.link}>{e.label}</Text>
               </Pressable>
             ))}
@@ -156,49 +203,85 @@ export default function Home() {
 
         {step ? (
           <View style={s.progress}>
-            <ActivityIndicator />
+            <ActivityIndicator color="#171819" />
             <Text style={s.mut}>{step}…</Text>
           </View>
         ) : null}
         {error ? <Text style={s.error}>{error}</Text> : null}
 
         {result && v ? (
-          <View style={[s.card, v.level === 'bad' ? s.bad : v.level === 'warn' ? s.warn : s.ok]} testID="verdict">
-            <View style={s.cardHead}>
-              {result.facts.image ? <Image source={{ uri: result.facts.image }} style={s.logo} /> : <View style={s.logo} />}
-              <View style={{ flex: 1 }}>
-                <Text style={s.symbol}>{result.facts.symbol ?? 'Unknown token'}</Text>
-                <Text style={s.mut}>{ellipsify(result.facts.mint, 6)}</Text>
-              </View>
-              <Text style={[s.verdict, v.level === 'bad' ? s.badText : v.level === 'warn' ? s.warnText : s.okText]}>{v.label}</Text>
-            </View>
-            <View style={s.stats}>
-              <Stat label="Price" value={result.facts.priceUsd == null ? '—' : '$' + result.facts.priceUsd.toPrecision(3)} />
-              <Stat label="Liquidity" value={usd(result.facts.pool?.liquidityUsd)} />
-              <Stat label="24h" value={result.facts.pool?.change24h == null ? '—' : result.facts.pool.change24h.toFixed(0) + '%'} />
-            </View>
-            {v.reasons.map((r, i) => (
-              <Text key={i} style={s.reason}>
-                <Text style={r.level === 'bad' ? s.badText : r.level === 'warn' ? s.warnText : r.level === 'ok' ? s.okText : s.mut}>
-                  {r.level === 'bad' ? '✕ ' : r.level === 'warn' ? '! ' : r.level === 'ok' ? '✓ ' : 'i '}
-                </Text>
-                {r.text}
+          <View style={s.card} testID="verdict">
+            <View style={[s.banner, v.level === 'bad' ? s.bad : v.level === 'warn' ? s.warn : s.ok]}>
+              <Text accessibilityLiveRegion="polite" style={[s.verdict, v.level === 'warn' && s.dark]}>
+                {v.label}
               </Text>
-            ))}
-            <Pressable onPress={() => Linking.openURL('https://www.geckoterminal.com/solana/tokens/' + result.facts.mint)}>
-              <Text style={s.source}>Data: CoinGecko API (GeckoTerminal) · mint read from Solana mainnet ↗</Text>
-            </Pressable>
-
-            <Pressable style={s.log} onPress={() => void logOnchain()} disabled={receipt?.busy} testID="log">
-              <Text style={s.logText}>{receipt?.busy ? 'Waiting for your wallet…' : `Log this check onchain (${selectedNetwork.label})`}</Text>
-            </Pressable>
-            <Text style={s.mut}>Your wallet signs a memo with the token, verdict and time. It costs a network fee and proves when you checked.</Text>
-            {receipt?.sig ? (
-              <Pressable onPress={() => Linking.openURL(getExplorerUrl('tx/' + receipt.sig))} testID="receipt">
-                <Text style={s.link}>Logged: {ellipsify(receipt.sig, 8)} ↗</Text>
+            </View>
+            <View style={s.details}>
+              <View style={s.cardHead}>
+                {result.facts.image ? <Image source={{ uri: result.facts.image }} style={s.logo} /> : null}
+                <View style={{ flex: 1 }}>
+                  <Text style={s.symbol}>{result.facts.symbol ?? 'Unknown token'}</Text>
+                  <Text style={s.mint}>{ellipsify(result.facts.mint, 6)}</Text>
+                </View>
+              </View>
+              <View style={s.stats}>
+                <Stat
+                  label="Price"
+                  value={result.facts.priceUsd == null ? '—' : '$' + result.facts.priceUsd.toPrecision(3)}
+                />
+                <Stat label="Liquidity" value={usd(result.facts.pool?.liquidityUsd)} />
+                <Stat
+                  label="24h change"
+                  value={
+                    result.facts.pool?.change24h == null
+                      ? '—'
+                      : (result.facts.pool.change24h > 0 ? '+' : '') +
+                        Math.round(result.facts.pool.change24h).toLocaleString('en-US') +
+                        '%'
+                  }
+                />
+              </View>
+              {v.reasons.map((r, i) => (
+                <View key={i} style={s.finding}>
+                  <Text
+                    style={[
+                      s.mark,
+                      r.level === 'bad' ? s.bad : r.level === 'warn' ? s.warn : r.level === 'ok' ? s.ok : s.info,
+                      r.level === 'warn' && s.dark,
+                    ]}
+                  >
+                    {r.level === 'bad' ? '×' : r.level === 'warn' ? '!' : r.level === 'ok' ? '✓' : 'i'}
+                  </Text>
+                  <Text style={s.reason}>{r.text}</Text>
+                </View>
+              ))}
+              <Pressable
+                style={s.target}
+                onPress={() => Linking.openURL('https://www.geckoterminal.com/solana/tokens/' + result.facts.mint)}
+              >
+                <Text style={s.source}>Data: CoinGecko API (GeckoTerminal) · mint read from Solana mainnet ↗</Text>
               </Pressable>
-            ) : null}
-            {receipt?.error ? <Text style={s.error}>{receipt.error}</Text> : null}
+
+              <Pressable style={s.log} onPress={() => void logOnchain()} disabled={receipt?.busy} testID="log">
+                <Text style={s.logText}>
+                  {receipt?.busy ? 'Waiting for your wallet…' : `Log this check onchain (${selectedNetwork.label})`}
+                </Text>
+              </Pressable>
+              <Text style={s.mut}>
+                Your wallet signs a memo with the token, verdict and time. It costs a network fee and proves when you
+                checked.
+              </Text>
+              {receipt?.sig ? (
+                <Pressable
+                  style={s.target}
+                  onPress={() => Linking.openURL(getExplorerUrl('tx/' + receipt.sig))}
+                  testID="receipt"
+                >
+                  <Text style={s.link}>Logged: {ellipsify(receipt.sig, 8)} ↗</Text>
+                </Pressable>
+              ) : null}
+              {receipt?.error ? <Text style={s.error}>{receipt.error}</Text> : null}
+            </View>
           </View>
         ) : null}
 
@@ -217,45 +300,180 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
+function Lens({ qr = false }: { qr?: boolean }) {
+  return (
+    <View accessible={false} style={s.lens}>
+      {[s.tl, s.tr, s.bl, s.br].map((corner, i) => (
+        <View key={i} style={[s.corner, corner]} />
+      ))}
+      {qr ? (
+        <View style={s.code}>
+          <View style={s.cell} />
+          <View style={s.cell} />
+          <View style={s.cell} />
+          <View style={s.dot} />
+        </View>
+      ) : (
+        <View style={s.focus} />
+      )}
+    </View>
+  )
+}
+
+const ink = '#171819'
+const muted = '#54585A'
+const accent = '#FF8145'
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f4f1ea' },
-  body: { padding: 18, gap: 14 },
-  head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  brand: { fontSize: 28, fontWeight: '900', color: '#111' },
-  chip: { borderWidth: 1, borderColor: '#111', paddingHorizontal: 10, paddingVertical: 6, fontWeight: '600', color: '#111' },
-  lede: { fontSize: 15, color: '#333', lineHeight: 21 },
-  scan: { backgroundColor: '#111', paddingVertical: 22, alignItems: 'center' },
-  scanText: { color: '#f4f1ea', fontSize: 20, fontWeight: '800' },
-  row: { flexDirection: 'row', gap: 8 },
-  input: { flex: 1, borderWidth: 1, borderColor: '#111', paddingHorizontal: 10, fontSize: 14, backgroundColor: '#fff', color: '#111' },
-  small: { borderWidth: 1, borderColor: '#111', paddingHorizontal: 16, justifyContent: 'center' },
-  smallText: { fontWeight: '700', color: '#111' },
-  examples: { flexDirection: 'row', gap: 12, flexWrap: 'wrap' },
-  link: { color: '#0b57d0', fontWeight: '600', textDecorationLine: 'underline' },
-  mut: { color: '#5b5b5b', fontSize: 13 },
-  progress: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  error: { color: '#a1170e', fontWeight: '600' },
-  card: { borderWidth: 2, padding: 14, gap: 10, backgroundColor: '#fff' },
-  bad: { borderColor: '#a1170e' },
-  warn: { borderColor: '#9a5b00' },
-  ok: { borderColor: '#1b6b30' },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logo: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#ddd' },
-  symbol: { fontSize: 20, fontWeight: '800', color: '#111' },
-  verdict: { fontSize: 16, fontWeight: '900' },
-  badText: { color: '#a1170e', fontWeight: '800' },
-  warnText: { color: '#9a5b00', fontWeight: '800' },
-  okText: { color: '#1b6b30', fontWeight: '800' },
-  stats: { flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#ddd', paddingVertical: 8 },
-  statValue: { fontSize: 16, fontWeight: '700', color: '#111' },
-  reason: { fontSize: 15, lineHeight: 21, color: '#222' },
-  source: { color: '#5b5b5b', fontSize: 12, textDecorationLine: 'underline' },
-  log: { borderWidth: 2, borderColor: '#111', paddingVertical: 14, alignItems: 'center', marginTop: 6 },
-  logText: { fontWeight: '800', color: '#111' },
-  foot: { color: '#5b5b5b', fontSize: 12, marginTop: 10 },
+  screen: { flex: 1, backgroundColor: '#EFF1F2' },
+  body: { flexGrow: 1, paddingHorizontal: 18, paddingVertical: 14, gap: 12 },
+  head: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderColor: '#C8CCCE',
+  },
+  wordmark: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  brand: { fontSize: 24, letterSpacing: -1, fontWeight: '900', color: ink },
+  wallet: {
+    minHeight: 48,
+    justifyContent: 'center',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#717578',
+    paddingHorizontal: 14,
+  },
+  chip: { fontWeight: '700', color: ink },
+  lens: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
+  corner: { position: 'absolute', width: 9, height: 9, borderColor: ink },
+  tl: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 4 },
+  tr: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 4 },
+  bl: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 4 },
+  br: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 4 },
+  focus: { width: 14, height: 14, borderRadius: 7, backgroundColor: accent, borderWidth: 3, borderColor: ink },
+  code: { width: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
+  cell: { width: 6, height: 6, backgroundColor: ink },
+  dot: { width: 4, height: 4, alignSelf: 'flex-end', marginLeft: 2, backgroundColor: ink },
+  intro: { flexGrow: 1, justifyContent: 'center', gap: 16, paddingVertical: 24 },
+  title: { color: ink, fontWeight: '900', fontSize: 44, lineHeight: 47, letterSpacing: -1.8, maxWidth: 350 },
+  lede: { fontSize: 17, color: '#414548', lineHeight: 25, maxWidth: 480 },
+  scan: {
+    backgroundColor: ink,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    paddingVertical: 28,
+  },
+  shutter: {
+    backgroundColor: accent,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  largeLens: { transform: [{ scale: 1.8 }] },
+  smallShutter: {
+    backgroundColor: accent,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compact: { flexDirection: 'row', paddingVertical: 10, gap: 12, borderRadius: 18 },
+  pressed: { backgroundColor: '#37393A' },
+  scanText: { color: 'white', fontSize: 22, letterSpacing: -0.5, fontWeight: '800' },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 5,
+    borderWidth: 1,
+    borderColor: '#76797A',
+    backgroundColor: 'white',
+    borderRadius: 18,
+  },
+  input: { flex: 1, minHeight: 48, paddingHorizontal: 10, fontSize: 15, color: ink },
+  small: { backgroundColor: ink, borderRadius: 13, minHeight: 48, paddingHorizontal: 18, justifyContent: 'center' },
+  smallText: { fontWeight: '700', fontSize: 16, color: 'white' },
+  examples: { flexDirection: 'row', alignItems: 'center', columnGap: 10, flexWrap: 'wrap' },
+  target: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  link: { color: ink, fontWeight: '700', textDecorationLine: 'underline' },
+  mut: { color: muted, fontSize: 14, lineHeight: 20 },
+  progress: { flexDirection: 'row', gap: 10, alignItems: 'center', paddingVertical: 16 },
+  error: { color: '#A01A20', fontWeight: '600', fontSize: 16, lineHeight: 22 },
+  card: { borderRadius: 22, overflow: 'hidden', backgroundColor: 'white' },
+  banner: { paddingHorizontal: 18, paddingVertical: 18 },
+  bad: { backgroundColor: '#B42029' },
+  warn: { backgroundColor: '#FFCA45' },
+  ok: { backgroundColor: '#106440' },
+  info: { backgroundColor: muted },
+  verdict: { fontSize: 40, letterSpacing: -1.5, fontWeight: '900', color: 'white' },
+  details: { padding: 16, gap: 12 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  logo: { width: 44, height: 44, borderRadius: 22 },
+  symbol: { fontSize: 21, fontWeight: '800', color: ink },
+  mint: { fontFamily: 'monospace', fontSize: 14, color: muted },
+  stats: {
+    flexDirection: 'row',
+    gap: 6,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: '#D9DCDE',
+    paddingVertical: 12,
+  },
+  statValue: { fontSize: 16, fontWeight: '700', color: ink, fontVariant: ['tabular-nums'] },
+  finding: { flexDirection: 'row', gap: 10 },
+  mark: {
+    minWidth: 22,
+    minHeight: 22,
+    alignSelf: 'flex-start',
+    borderRadius: 11,
+    overflow: 'hidden',
+    fontWeight: '900',
+    textAlign: 'center',
+    lineHeight: 22,
+    fontSize: 16,
+    color: 'white',
+  },
+  dark: { color: ink },
+  reason: { flex: 1, fontSize: 16, lineHeight: 22, color: ink },
+  source: { color: muted, fontSize: 13, lineHeight: 19, textDecorationLine: 'underline' },
+  log: {
+    borderWidth: 2,
+    borderRadius: 16,
+    borderColor: ink,
+    padding: 14,
+    minHeight: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logText: { fontSize: 16, fontWeight: '800', color: ink, textAlign: 'center' },
+  foot: { color: muted, fontSize: 13, lineHeight: 18, marginVertical: 6 },
   cameraWrap: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
-  cameraFrame: { width: 240, height: 240, borderWidth: 3, borderColor: '#f4f1ea' },
-  cameraHint: { color: '#f4f1ea', marginTop: 20, fontSize: 16, fontWeight: '700' },
-  cameraClose: { position: 'absolute', bottom: 50, borderWidth: 1, borderColor: '#f4f1ea', paddingHorizontal: 24, paddingVertical: 12 },
-  cameraCloseText: { color: '#f4f1ea', fontWeight: '700' },
+  cameraFrame: { width: 240, height: 240, borderRadius: 24, borderWidth: 4, borderColor: accent },
+  cameraHint: {
+    color: 'white',
+    backgroundColor: ink,
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 20,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  cameraClose: {
+    position: 'absolute',
+    bottom: 50,
+    backgroundColor: 'white',
+    borderRadius: 28,
+    paddingHorizontal: 32,
+    minHeight: 56,
+    justifyContent: 'center',
+  },
+  cameraCloseText: { color: ink, fontSize: 16, fontWeight: '700' },
 })
