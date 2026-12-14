@@ -8,9 +8,9 @@ It is built for the moment that only happens on a phone: someone shows you a tok
 
 **Download the APK:** [latest release](https://github.com/fogvale/rug-lens/releases/latest) (Android 8+, works on Seeker and any Android phone with a Solana wallet).
 
-| Home | Verdict | Wallet |
+| Home | Verdict | Signed receipt |
 | --- | --- | --- |
-| ![Home screen](screenshots/home.png) | ![Verdict for a fresh pump.fun token](screenshots/verdict.png) | ![Logging the check with the wallet](screenshots/wallet.png) |
+| ![Home screen](screenshots/home.png) | ![Verdict for a fresh pump.fun token](screenshots/verdict.png) | ![Receipt signed through Mobile Wallet Adapter](screenshots/wallet.png) |
 
 ## What it checks
 
