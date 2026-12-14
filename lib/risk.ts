@@ -9,6 +9,7 @@ export interface MintRules {
   mintAuthority: string | null
   freezeAuthority: string | null
   extensions: string[]
+  paused?: boolean
   program: string
 }
 export interface PoolFacts {
@@ -19,8 +20,8 @@ export interface PoolFacts {
   change24h: number | null
   buys1h: number
   sells1h: number
-  buys24h: number
-  sells24h: number
+  buys24h: number | null
+  sells24h: number | null
 }
 export interface TradeFacts {
   trades: number
@@ -43,6 +44,7 @@ export interface TokenFacts {
   rules?: MintRules | null
   pool?: PoolFacts | null
   trades?: TradeFacts | null
+  missing?: string[]
 }
 export interface Verdict {
   level: 'bad' | 'warn' | 'ok'
@@ -114,30 +116,35 @@ export function judge(t: TokenFacts, now = Date.now()): Verdict {
       add(t.listed ? 'info' : 'bad', t.listed ? 'The issuer can create more tokens (normal for big listed tokens).' : 'The creator can still print more of it.')
     if (r.freezeAuthority)
       add(t.listed ? 'info' : 'bad', t.listed ? 'The issuer can freeze wallets (normal for stablecoins).' : 'The creator can freeze your tokens so you can’t sell.')
-    for (const e of r.extensions) if (RISKY_EXTENSIONS[e]) add(t.listed ? 'warn' : 'bad', 'Hidden rule: ' + RISKY_EXTENSIONS[e] + '.')
+    for (const e of r.extensions) if (RISKY_EXTENSIONS[e]) add(t.listed && e !== 'nonTransferable' ? 'warn' : 'bad', 'Hidden rule: ' + RISKY_EXTENSIONS[e] + '.')
+    if (r.paused) add('bad', 'Transfers of this token are paused right now. You could not sell it.')
   }
   if (t.honeypot === 'yes') add('bad', 'CoinGecko flags it as a honeypot: buyers can’t sell.')
 
   const p = t.pool
   if (!p || !t.priceUsd) add('bad', 'No active market on CoinGecko. You probably couldn’t sell it.')
   else {
-    const liq = p.liquidityUsd ?? 0
-    if (liq < LIQ_DANGER) add('bad', `Only ${usd(liq)} in its market. One sale can crash the price.`)
+    const liq = p.liquidityUsd
+    if (liq == null) add('warn', 'CoinGecko does not report how much money is in its market.')
+    else if (liq < LIQ_DANGER) add('bad', `Only ${usd(liq)} in its market. One sale can crash the price.`)
     else if (liq < LIQ_THIN) add('warn', `Small market: ${usd(liq)} to trade against.`)
     if (p.change24h != null && p.change24h <= DROP_24H)
       add('warn', `Price fell ${p.change24h <= -99 ? 'more than 99' : Math.abs(p.change24h).toFixed(0)}% in 24 hours.`)
-    if (p.buys24h >= 20 && !p.sells24h) add('bad', 'Plenty of buys and zero sells today. Selling may be blocked.')
+    if (p.buys24h != null && p.buys24h >= 20 && p.sells24h === 0) add('bad', 'Plenty of buys and zero sells today. Selling may be blocked.')
     if (p.createdAt) {
       const h = (now - Date.parse(p.createdAt)) / 3.6e6
       if (h < YOUNG_HOURS && !t.listed) add('warn', `Started trading ${h < 1 ? 'less than an hour' : Math.floor(h) + ' hours'} ago. Most new tokens die within a day.`)
     }
   }
   const tr = t.trades
-  if (tr && !t.listed && tr.trades >= 10) {
-    if (tr.roundtripShare >= WASH_SHARE) add('bad', `${Math.round(tr.roundtripShare)}% of recent volume is wallets trading with themselves. The activity is fake.`)
+  if (tr && !t.listed && tr.trades >= 20) {
+    if (tr.roundtripShare >= WASH_SHARE)
+      add(tr.trades >= 50 ? 'bad' : 'warn', `${Math.round(tr.roundtripShare)}% of recent volume came from wallets that both bought and sold it. That is how fake volume is usually made.`)
     if (tr.top3BuyShare >= TOP3_BUY_SHARE) add('warn', `Three wallets did ${Math.round(tr.top3BuyShare)}% of the recent buying.`)
   }
   if (t.top10Pct != null && t.top10Pct > TOP10 && !t.listed) add('warn', `Ten wallets own ${Math.round(t.top10Pct)}% of the supply.`)
+
+  for (const m of t.missing ?? []) add('warn', m)
 
   const hasBad = reasons.some((x) => x.level === 'bad')
   if (t.listed) add('ok', 'Listed on CoinGecko.')

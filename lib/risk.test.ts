@@ -33,7 +33,7 @@ describe('judge', () => {
   })
   it('catches wash trading and demotes the trust score', () => {
     const trades = tradeForensics(
-      Array.from({ length: 10 }, (_, i) => ({ wallet: 'w' + (i % 2), kind: i % 4 < 2 ? 'buy' : 'sell', usd: 100 })),
+      Array.from({ length: 60 }, (_, i) => ({ wallet: 'w' + (i % 2), kind: i % 4 < 2 ? 'buy' : 'sell', usd: 100 })),
     )
     const v = judge({ mint: MINT, priceUsd: 1, listed: false, gtScore: 84, rules: clean, pool: deep, trades }, NOW)
     expect(v.level).toBe('bad')

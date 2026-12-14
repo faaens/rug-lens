@@ -16,11 +16,16 @@ export async function mintRules(mint: string): Promise<MintRules | null> {
       const info = acc?.data?.parsed?.info
       if (!info) continue
       const exts: string[] = []
+      let paused = false
       for (const e of info.extensions || []) {
         const s = e.state || {}
         if (e.extension === 'transferFeeConfig') {
-          const bps = Math.max(Number(s.newerTransferFee?.transferFeeBasisPoints) || 0, Number(s.olderTransferFee?.transferFeeBasisPoints) || 0)
-          if (bps > 0) exts.push(e.extension)
+          // the newer fee is the one in force (or about to be); a zero cap means no fee is ever taken
+          const f = s.newerTransferFee || {}
+          if (Number(f.transferFeeBasisPoints) > 0 && Number(f.maximumFee) > 0) exts.push(e.extension)
+        } else if (e.extension === 'pausableConfig') {
+          exts.push(e.extension)
+          if (s.paused) paused = true
         } else if (e.extension === 'permanentDelegate') {
           if (s.delegate) exts.push(e.extension)
         } else if (e.extension === 'transferHook') {
@@ -29,7 +34,7 @@ export async function mintRules(mint: string): Promise<MintRules | null> {
           if (s.accountState === 'frozen') exts.push(e.extension)
         } else exts.push(e.extension)
       }
-      return { mintAuthority: info.mintAuthority || null, freezeAuthority: info.freezeAuthority || null, extensions: exts, program: acc.owner }
+      return { mintAuthority: info.mintAuthority || null, freezeAuthority: info.freezeAuthority || null, extensions: exts, paused, program: acc.owner }
     } catch {
       // try the next RPC
     }

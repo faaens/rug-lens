@@ -29,8 +29,8 @@ function pool(a: any, dex?: string): PoolFacts {
     change24h: num((a.price_change_percentage || {}).h24),
     buys1h: (tx.h1 || {}).buys || 0,
     sells1h: (tx.h1 || {}).sells || 0,
-    buys24h: (tx.h24 || {}).buys || 0,
-    sells24h: (tx.h24 || {}).sells || 0,
+    buys24h: num((tx.h24 || {}).buys),
+    sells24h: num((tx.h24 || {}).sells),
   }
 }
 
@@ -41,8 +41,9 @@ export async function tokenFacts(mint: string, onStep?: (s: string) => void): Pr
   const a = d.data.attributes
   const pools: Record<string, any> = {}
   for (const p of d.included || []) pools[p.id] = p
-  const top = d.data.relationships?.top_pools?.data?.[0]
-  const tp = top ? pools[top.id] : null
+  // Use a pool where this token is the base asset, so price moves and buy/sell counts are about this token.
+  const tops = (d.data.relationships?.top_pools?.data || []).map((x: any) => pools[x.id]).filter(Boolean)
+  const tp = tops.find((p: any) => p.relationships?.base_token?.data?.id === 'solana_' + mint) ?? null
   const facts: Omit<TokenFacts, 'rules'> = {
     mint,
     symbol: a.symbol,
@@ -54,7 +55,9 @@ export async function tokenFacts(mint: string, onStep?: (s: string) => void): Pr
     pool: tp ? pool(tp.attributes, tp.relationships?.dex?.data?.id) : null,
   }
   onStep?.('Holders and trust score')
-  const info = await get(`/tokens/${mint}/info`)
+  facts.missing = []
+  const info = await get(`/tokens/${mint}/info`).catch(() => null)
+  if (!info) facts.missing.push('CoinGecko had no holder or trust-score data for it, so part of the check is missing.')
   const ia = info?.data?.attributes || {}
   facts.gtScore = num(ia.gt_score)
   facts.top10Pct = num(ia.holders?.distribution_percentage?.top_10)
@@ -62,10 +65,10 @@ export async function tokenFacts(mint: string, onStep?: (s: string) => void): Pr
   if (ia.coingecko_coin_id) facts.listed = true
   if (facts.pool && !facts.listed) {
     onStep?.('Last 300 trades')
-    const tr = await get(`/pools/${facts.pool.address}/trades`)
-    facts.trades = tradeForensics(
-      (tr?.data || []).map((t: any) => ({ wallet: t.attributes.tx_from_address, kind: t.attributes.kind, usd: Number(t.attributes.volume_in_usd) })),
-    )
+    const tr = await get(`/pools/${facts.pool.address}/trades`).catch(() => null)
+    const rows = (tr?.data || []).map((t: any) => ({ wallet: t.attributes.tx_from_address, kind: t.attributes.kind, usd: Number(t.attributes.volume_in_usd) }))
+    facts.trades = tradeForensics(rows)
+    if (!rows.length) facts.missing.push('No recent trades found in its main pool, so the trading check is missing.')
   }
   return facts
 }
