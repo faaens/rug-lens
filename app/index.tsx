@@ -1,3 +1,4 @@
+import { getBase58Decoder } from '@solana/kit'
 import React, { useCallback, useRef, useState } from 'react'
 import {
   ActivityIndicator,
@@ -28,7 +29,7 @@ const EXAMPLES = [
 ]
 
 export default function Home() {
-  const { account, client, connect, disconnect, sendTransactions } = useSeekerWallet()
+  const { account, client, connect, disconnect, sendTransactions, signMessages } = useSeekerWallet()
   const { selectedNetwork, getExplorerUrl } = useNetwork()
   const [permission, requestPermission] = useCameraPermissions()
   const [scanning, setScanning] = useState(false)
@@ -36,7 +37,7 @@ export default function Home() {
   const [step, setStep] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<CheckResult | null>(null)
-  const [receipt, setReceipt] = useState<{ sig?: string; error?: string; busy?: boolean } | null>(null)
+  const [receipt, setReceipt] = useState<{ sig?: string; signed?: string; error?: string; busy?: boolean } | null>(null)
   const busy = useRef(false)
 
   const run = useCallback(async (raw: string) => {
@@ -90,9 +91,9 @@ export default function Home() {
       const who = account ?? (await connect())
       const { value: lamports } = await client.rpc.getBalance(who.address).send()
       if (lamports < 10_000n) {
-        setReceipt({
-          error: `This wallet has no SOL on ${selectedNetwork.label} to pay the network fee (about 0.000005 SOL).`,
-        })
+        // No SOL for the fee: sign the same receipt offchain instead, which is free and still proves the check.
+        const signed = await signMessages(new TextEncoder().encode(receiptMemo(result)))
+        setReceipt({ signed: getBase58Decoder().decode(signed.slice(-64)) })
         return
       }
       const sig = await sendTransactions([getAddMemoInstruction({ memo: receiptMemo(result) })])
@@ -279,6 +280,11 @@ export default function Home() {
                 >
                   <Text style={s.link}>Logged: {ellipsify(receipt.sig, 8)} ↗</Text>
                 </Pressable>
+              ) : null}
+              {receipt?.signed ? (
+                <Text style={s.link} testID="signed">
+                  Signed by your wallet (no SOL for a fee on {selectedNetwork.label}, so it stays offchain): {ellipsify(receipt.signed, 8)}
+                </Text>
               ) : null}
               {receipt?.error ? <Text style={s.error}>{receipt.error}</Text> : null}
             </View>
