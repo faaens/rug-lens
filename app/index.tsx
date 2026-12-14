@@ -178,6 +178,8 @@ export default function Home() {
             selectionColor="#FF8145"
             autoCapitalize="none"
             autoCorrect={false}
+            returnKeyType="search"
+            onSubmitEditing={() => input.trim() && void run(input)}
             testID="address"
           />
           <Pressable
