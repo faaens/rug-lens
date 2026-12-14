@@ -18,7 +18,7 @@ It is built for the moment that only happens on a phone: someone shows you a tok
 - **Market, from CoinGecko:** how much money is in the main pool (where this token is the base asset), the 24-hour price change, buys with zero sells, and how old the market is.
 - **Trade tape, from CoinGecko:** the last 300 trades of the main pool. It flags volume from wallets that both buy and sell (how fake volume is usually made) and buying concentrated in three wallets.
 - **Holders and trust:** top-10 holder share, the GeckoTerminal trust score and CoinGecko's honeypot flag. A trust score is shown as reassurance only when nothing above contradicts it.
-- **Listed is not a free pass:** a CoinGecko listing softens issuer powers only for known stablecoins and wrapped assets (USDC, USDT, PYUSD and similar). For any other listed token, a live mint or freeze authority or concentrated holders still make it Risky.
+- **Listed is not a free pass:** a CoinGecko listing softens issuer powers only for known stablecoins and wrapped assets (USDC, USDT, PYUSD and similar). For any other listed token, a live mint or freeze authority, or more than 90% of the supply in ten wallets, still makes it Risky (unlisted tokens warn from 60%).
 
 If any part of the check fails or has too little data (no holder data, fewer than 20 recent trades), the app says which part is missing and does not show "No red flags".
 
